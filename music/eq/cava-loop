@@ -3,7 +3,7 @@
 #                                                               #
 #  Starts the cava data stream and saves it to cava-output.     #
 #  It also starts a loop to see if spectrum-equalizer conky     #
-#  is still running. If not running, then it terminates cava.   #
+#  is still running. If not running, then it stops its cava.    #
 #                                                               #
 #  Scripted by Koentje  (remon@cobrasoft.nl)       version 1.8  #           #
 #                                                               #
@@ -21,36 +21,42 @@ parent_pid="$2"
 [ -f "$eqconfig" ] || echo "${default_config:-1}" > "$eqconfig"
 
 
-# Terminate all
-terminate() {
-  echo -e "$(basename $0) : Cava engine terminated" > /dev/stdout
-  killall $(basename $0)
-  killall cava
-  # killall xdotool 2>/dev/null  # only needed if xdotool click listener is active
-  exit 0
+pidfile="${cavaout}.pid"
+cava_pid=""
+monitor_pid=""
+
+# Stop only the cava (and monitor) started by this script, never anyone else's
+cleanup() {
+  trap - EXIT
+  [ -n "$cava_pid" ] && kill "$cava_pid" 2>/dev/null
+  [ -n "$monitor_pid" ] && kill "$monitor_pid" 2>/dev/null
+  [ "$(cat "$pidfile" 2>/dev/null)" = "$$" ] && rm -f "$pidfile"
+  echo "$(basename "$0") : Cava engine terminated"
 }
+trap cleanup EXIT
+trap 'exit 0' TERM INT HUP
 
-# Check if cava and conky are already running, if so then exit script
-  icava=$(pgrep -x cava)
-  iconky=$(pgrep -f "spectrum-eq.conky")
-  if [ -n "$icava" ] && [ -n "$iconky" ]; then
-    # Exit this script because both are already running!
-    exit 1
-  elif [ -n "$icava" ] && [ -z "$iconky" ]; then
-    # Terminate cava engine because spectrum conky is not running!
-    terminate
+# Replace a previous cava-loop still using our output file (conky reload or quick restart)
+  oldpid=$(cat "$pidfile" 2>/dev/null)
+  if [[ "$oldpid" =~ ^[0-9]+$ ]] && [ "$oldpid" != "$$" ] &&
+     tr '\0' ' ' 2>/dev/null < "/proc/$oldpid/cmdline" | grep -q 'cava-loop gocava'; then
+    kill "$oldpid" 2>/dev/null
+    for _ in {1..20}; do
+      kill -0 "$oldpid" 2>/dev/null || break
+      sleep .1
+    done
   fi
+  echo "$$" > "$pidfile"
 
 
-# Monitor: exit cava when conky dies (PID-based, no wmctrl needed)
-(
-  if [ -z "$parent_pid" ]; then exit 0; fi
-  while sleep 5; do
-    if ! kill -0 "$parent_pid" 2>/dev/null; then
-      terminate
-    fi
-  done
-) &
+# Monitor: stop this script when conky dies (PID-based, no wmctrl needed)
+if [ -n "$parent_pid" ]; then
+  (
+    while kill -0 "$parent_pid" 2>/dev/null; do sleep 5; done
+    kill "$$" 2>/dev/null
+  ) &
+  monitor_pid=$!
+fi
 
 # Check cava-config number of bars and change that number in the spectrum configs
   cavabars=$(grep 'bars = ' "./cava-config" | awk -F '= ' '{print $2}')
@@ -67,12 +73,10 @@ terminate() {
 # Saves last line from cava data stream to tmp file
   echo "$(basename $0) : Cava engine started" > /dev/stdout
   echo "$(basename $0) : Output to $cavaout" > /dev/stdout
-  while read -r  line
+  exec {cava_fd}< <(exec cava -p ./cava-config)
+  cava_pid=$!
+  while read -r -u "$cava_fd" line
   do
      echo "$line" > "$cavaout"
      # echo "$line" > "${cavaout}.tmp" && mv "${cavaout}.tmp" "$cavaout"  # atomic: fixes race condition, costs one mv fork per frame
-  done< <(cava -p ./cava-config)
-  # done< <(stdbuf -oL cava -p ./cava-config)  # stdbuf: redundant if cava calls fflush() itself; costs ~1% CPU
-  terminate
-
-exit 0
+  done
