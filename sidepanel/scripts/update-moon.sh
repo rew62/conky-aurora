@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# update-moon.sh: script to retrieve moon illumination from moongiant, calculate phase, and get moon image from NASA API. (PNG Only)
+# update-moon.sh: script to retrieve moon illumination from moongiant, calculate phase, and get moon image from NASA SVS. (PNG Only)
 # Usage: update-moon.sh [--transform]
 # v3.4 2026-01-31 @rew62
 
@@ -23,13 +23,13 @@ if [ -f "$OUTPUT_DIR/moon-data.txt" ]; then
 fi
 
 # --- 2. FETCH MOON TEXT ---
-if wget -T 10 -t 2 -O "${OUTPUT_DIR}/raw.tmp" --user-agent="$UA" \
+if wget -T 10 -t 2 -O "${OUTPUT_DIR}/raw.$$.tmp" --user-agent="$UA" \
    "http://www.moongiant.com/phase/today" 2>>"$LOGFILE"; then
 
-    if [ -s "${OUTPUT_DIR}/raw.tmp" ]; then
-        sed -i -e '/^ *$/d; s/^ *//g; /Illumination/!d; s/<br>/\n/g; s|<[^>]*>||g' "${OUTPUT_DIR}/raw.tmp"
-        sed -i '2,3!d' "${OUTPUT_DIR}/raw.tmp"
-        sed -i '1s/^/Phase: /' "${OUTPUT_DIR}/raw.tmp"
+    if [ -s "${OUTPUT_DIR}/raw.$$.tmp" ]; then
+        sed -i -e '/^ *$/d; s/^ *//g; /Illumination/!d; s/<br>/\n/g; s|<[^>]*>||g' "${OUTPUT_DIR}/raw.$$.tmp"
+        sed -i '2,3!d' "${OUTPUT_DIR}/raw.$$.tmp"
+        sed -i '1s/^/Phase: /' "${OUTPUT_DIR}/raw.$$.tmp"
 
 	# Math Logic for Calulating Next Moon Phase and Next New Moon
         REF_DATE="2024-12-30 22:27:00 UTC"
@@ -46,17 +46,17 @@ if wget -T 10 -t 2 -O "${OUTPUT_DIR}/raw.tmp" --user-agent="$UA" \
         NEXT_NEW=$(date -d "@$NEW_EPOCH" "+%b %d, %Y")
 
 	if [ "$FULL_EPOCH" -lt "$NEW_EPOCH" ]; then
-            echo "Next Full Moon: $NEXT_FULL" >> "${OUTPUT_DIR}/raw.tmp"
-            echo "Next New Moon: $NEXT_NEW" >> "${OUTPUT_DIR}/raw.tmp"
+            echo "Next Full Moon: $NEXT_FULL" >> "${OUTPUT_DIR}/raw.$$.tmp"
+            echo "Next New Moon: $NEXT_NEW" >> "${OUTPUT_DIR}/raw.$$.tmp"
         else
-            echo "Next New Moon: $NEXT_NEW" >> "${OUTPUT_DIR}/raw.tmp"
-            echo "Next Full Moon: $NEXT_FULL" >> "${OUTPUT_DIR}/raw.tmp"
+            echo "Next New Moon: $NEXT_NEW" >> "${OUTPUT_DIR}/raw.$$.tmp"
+            echo "Next Full Moon: $NEXT_FULL" >> "${OUTPUT_DIR}/raw.$$.tmp"
         fi
 
-        PHASE=$(sed -n '1p' "${OUTPUT_DIR}/raw.tmp" | sed 's/^[^:]*: //')
-        ILLUM=$(sed -n '2p' "${OUTPUT_DIR}/raw.tmp" | sed 's/^[^:]*: //')
-        LINE3=$(sed -n '3p' "${OUTPUT_DIR}/raw.tmp")
-        LINE4=$(sed -n '4p' "${OUTPUT_DIR}/raw.tmp")
+        PHASE=$(sed -n '1p' "${OUTPUT_DIR}/raw.$$.tmp" | sed 's/^[^:]*: //')
+        ILLUM=$(sed -n '2p' "${OUTPUT_DIR}/raw.$$.tmp" | sed 's/^[^:]*: //')
+        LINE3=$(sed -n '3p' "${OUTPUT_DIR}/raw.$$.tmp")
+        LINE4=$(sed -n '4p' "${OUTPUT_DIR}/raw.$$.tmp")
         F_HEAD="\${font Fira Code:size=10}"
         F_DATA="\${font Ubuntu Mono:size=10}"
 
@@ -78,44 +78,48 @@ else
     log "Moongiant wget failed"
 fi
 
-# --- 3. FETCH MOON IMAGE (NASA DIAL-A-MOON API - PNG ONLY) ---
-NOW_UTC=$(date -u +"%Y-%m-%dT%H:00")
-NASA_API="https://svs.gsfc.nasa.gov/api/dialamoon/${NOW_UTC}"
+# --- 3. FETCH MOON IMAGE (NASA SVS HOURLY FRAMES) ---
+# NASA's dialamoon API is gone, so fetch the hourly frame directly: moon.0001.jpg is Jan 1 00:00 UTC.
+SVS_BASE="https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000"
+read -r YEAR DOY HOUR <<< "$(date -u '+%Y %j %H')"
+FRAME=$(printf '%04d' $(( (10#$DOY - 1) * 24 + 10#$HOUR + 1 )))
 
-if wget -q -T 10 -t 2 -O "${OUTPUT_DIR}/dialamoon.json" --user-agent="$UA" "$NASA_API" 2>>"$LOGFILE"; then
-    if [ -s "${OUTPUT_DIR}/dialamoon.json" ]; then
-        img_url=$(grep -A2 '"image":' "${OUTPUT_DIR}/dialamoon.json" | grep '"url":' | head -1 | sed 's/.*"url": "\([^"]*\)".*/\1/')
-        if [ -n "$img_url" ]; then
-            if wget -q -T 15 -t 2 -O "${OUTPUT_DIR}/moon_temp.jpg" --user-agent="$UA" "$img_url" 2>>"$LOGFILE"; then
-                if [ -s "${OUTPUT_DIR}/moon_temp.jpg" ]; then
-                    if convert "${OUTPUT_DIR}/moon_temp.jpg" -fuzz 10% -transparent black "${OUTPUT_DIR}/moon_new.png"; then
-                        touch "${OUTPUT_DIR}/moon_new.png"
-                        mv "${OUTPUT_DIR}/moon_new.png" "${OUTPUT_DIR}/moon.png"
-                        [ ! -f "$CACHE_DIR/moon.png.bak" ] || [ $((NOW_EPOCH - $(stat -c %Y "$CACHE_DIR/moon.png.bak"))) -ge 14400 ] && \
-                            cp "${OUTPUT_DIR}/moon.png" "$CACHE_DIR/moon.png.bak"
-                        rm -f "${OUTPUT_DIR}/moon_temp.jpg"
-                    else
-                        log "ImageMagick conversion to PNG failed"
-                        rm -f "${OUTPUT_DIR}/moon_temp.jpg"
-                    fi
-                else
-                    log "NASA moon image download returned empty file"
-                    rm -f "${OUTPUT_DIR}/moon_temp.jpg"
-                fi
-            else
-                log "NASA moon image wget failed"
-            fi
+# Each year has its own SVS id. Years not listed here are looked up once and cached.
+case "$YEAR" in
+    2026) SVS_ID=5587 ;;
+    2027) SVS_ID=5691 ;;
+    *)
+        ID_FILE="$CACHE_DIR/svs-id-$YEAR"
+        if [ ! -s "$ID_FILE" ]; then
+            SVS_ID=$(wget -q -T 15 -t 2 -O - --user-agent="$UA" "https://science.nasa.gov/svs/moon-phase-and-libration-$YEAR/" 2>>"$LOGFILE" | \
+                grep -oE "a00[0-9]{4}/phases_${YEAR}_" | head -1 | cut -c4-7)
+            [ -n "$SVS_ID" ] && echo "$SVS_ID" > "$ID_FILE"
         else
-            log "Failed to parse image URL from NASA JSON"
+            SVS_ID=$(<"$ID_FILE")
+        fi
+        ;;
+esac
+
+if [ -n "$SVS_ID" ]; then
+    img_url="$SVS_BASE/a00${SVS_ID:0:2}00/a00${SVS_ID}/frames/730x730_1x1_30p.jpg/_jcr_content/items/moon.${FRAME}.jpg"
+    # Private temp names: sidepanel and moon.rc can run their copies of this script at the same time
+    TMP_JPG="${OUTPUT_DIR}/moon_temp.$$.jpg"
+    TMP_PNG="${OUTPUT_DIR}/moon_new.$$.png"
+    if wget -q -T 15 -t 2 -O "$TMP_JPG" --user-agent="$UA" "$img_url" 2>>"$LOGFILE" && [ -s "$TMP_JPG" ]; then
+        if convert "jpg:$TMP_JPG" -fuzz 10% -transparent black "$TMP_PNG" 2>>"$LOGFILE"; then
+            mv "$TMP_PNG" "${OUTPUT_DIR}/moon.png"
+            [ ! -f "$CACHE_DIR/moon.png.bak" ] || [ $(($(date +%s) - $(stat -c %Y "$CACHE_DIR/moon.png.bak"))) -ge 14400 ] && \
+                cp "${OUTPUT_DIR}/moon.png" "$CACHE_DIR/moon.png.bak"
+        else
+            log "ImageMagick conversion to PNG failed"
         fi
     else
-        log "NASA API returned empty JSON"
+        log "NASA moon image download failed: $img_url"
     fi
+    rm -f "$TMP_JPG" "$TMP_PNG"
 else
-    log "NASA API wget failed"
+    log "Could not find NASA SVS id for $YEAR"
 fi
-
-rm -f "${OUTPUT_DIR}/dialamoon.json"
 
 # --- 4. RECOVERY ---
 NOW=$(date +%s)
@@ -145,4 +149,4 @@ if [[ "$1" == "--transform" || "$1" == "-t" ]]; then
     log "${OUTPUT_DIR}/moon.png angle rotated"
 fi
 
-rm -f "${OUTPUT_DIR}/raw.tmp" "${OUTPUT_DIR}/img.tmp"
+rm -f "${OUTPUT_DIR}/raw.$$.tmp" "${OUTPUT_DIR}/img.tmp"

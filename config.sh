@@ -3,7 +3,7 @@
 set -e
 
 ENV_FILE=".env"
-ENV_EXAMPLE=".env.example"
+ENV_EXAMPLE=".env-example"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CRONTAB_FILE="$SCRIPT_DIR/earth/crontab"
 
@@ -61,7 +61,7 @@ echo
 echo -e "${YELLOW}NOTE: This script will update configuration files as needed.${NC}"
 echo -e "${YELLOW}Required keys: apikey, cityid, cf, lat, lon${NC}"
 if [ -f "$ENV_EXAMPLE" ]; then
-    echo -e "${YELLOW}See .env.example for the format reference.${NC}"
+    echo -e "${YELLOW}See .env-example for the format reference.${NC}"
 fi
 echo
 
@@ -196,7 +196,7 @@ fi
 
 # ── Update crontab ────────────────────────────────────────────────────────
 if [ -f "$CRONTAB_FILE" ]; then
-    sed -i "s|/home/<user>/|/home/$cronpath/|g" "$CRONTAB_FILE"
+    sed -i "s|[^ ]*/earth/fourmilab-earth.sh|$SCRIPT_DIR/earth/fourmilab-earth.sh|g" "$CRONTAB_FILE"
     echo -e "${GREEN}✓ Updated $CRONTAB_FILE${NC}"
 fi
 

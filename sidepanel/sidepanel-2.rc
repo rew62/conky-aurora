@@ -124,8 +124,7 @@ ${alignc}${execpi 300 ./scripts/weather.lua}
 #----------------------- Moon -----------------------
 #${color1}${font3}MOON: --${font3}${voffset -10}
 #${if_existing /dev/shm/net_error}${font Symbola:size=8}${color red}${goto 5}● ${else}${font Symbola:size=3}${color green}${goto 15}●${endif}
-##${voffset -26}${execpi 300 cat /dev/shm/moon-data.txt 2>/dev/null || cat $HOME/.conky/rew62/sidepanel/.cache/moon-data.bak 2>/dev/null}
-#${voffset -26}${execpi 300 cat /dev/shm/moon-data.txt 2>/dev/null || cat $HOME/.conky/*/sidepanel/.cache/moon-data.bak 2>/dev/null}
+#${voffset -26}${execpi 300 cat /dev/shm/moon-data.txt 2>/dev/null || cat .cache/moon-data.bak 2>/dev/null}
 #${image /dev/shm/moon.jpg -p 20, 360 -s 65x65 -n}
 #-----------------------System Information -----------------------
 ${voffset 10} \
