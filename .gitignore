@@ -4,3 +4,4 @@
 **/dev/
 **/.cache/
 !.env-example
+earth/earth_backup.png
